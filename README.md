@@ -88,8 +88,8 @@ This removes the support folder and the launcher. ChatGPT itself was never chang
 
 1. **ChatGPT More Details.app** runs `launch.sh` in the background.
 2. **`launch.sh`** reads ChatGPT's version. The first time it sees a version (or a changed patch script), it runs `more_details_patch.py` and caches the result. If ChatGPT is already running unpatched, it then offers to quit and reopen it.
-3. **`more_details_patch.py`** reads the webview chunks it needs out of `app.asar`, read-only. Since 26.1029, ChatGPT ships an rspack bundle: each chunk is a table of functions, one per source module, and Node imports the chunks the patcher needs to get exact module boundaries. The patcher finds the code by its structure instead of by minified names, reaches other modules through the app's own module loader and their export maps, adds the More details handler and the shortcut, and checks every patched chunk with `node --check`. If any pattern doesn't match, it fails and writes nothing.
-4. **`inject.mjs`** starts ChatGPT with `--remote-debugging-pipe`. This speaks the DevTools protocol over a private pipe that only the launcher holds, with no TCP port opened. It auto-attaches to each new page and holds it before any script runs (`waitForDebuggerOnStart`). It then intercepts responses for those two files (Fetch interception at the Response stage) and serves the patched copies instead.
+3. **`more_details_patch.py`** reads the webview chunks it needs from `webview.asar` when present, falling back to `app.asar` on older builds, read-only. Since 26.1029, ChatGPT ships an rspack bundle: each chunk is a table of functions, one per source module, and Node imports the chunks the patcher needs to get exact module boundaries. The patcher finds the code by its structure instead of by minified names, reaches other modules through the app's own module loader and their export maps, adds the More details handler and the shortcut, and checks every patched chunk with `node --check`. If any pattern doesn't match, it fails and writes nothing.
+4. **`inject.mjs`** starts ChatGPT with `--remote-debugging-pipe`. This speaks the DevTools protocol over a private pipe that only the launcher holds, with no TCP port opened. It auto-attaches to each new page and holds it before any script runs (`waitForDebuggerOnStart`). It then intercepts responses for the generated chunks (Fetch interception at the Response stage) and serves the patched copies instead.
 5. **`spawn_disclaim`** starts ChatGPT as its own "responsible process", so macOS privacy permissions (microphone, screen recording and so on) and your existing grants apply to ChatGPT rather than to the launcher.
 
 **Why not just edit the app?** 26.1007's Electron reads the `app.asar` integrity hash through the code signature, so any edit to the bundle crashes the app at launch. Re-signing it would drop OpenAI's restricted entitlements. Serving patched files at runtime avoids both problems.
@@ -100,6 +100,7 @@ This removes the support folder and the launcher. ChatGPT itself was never chang
 - **You must launch ChatGPT with "ChatGPT More Details".** Opening ChatGPT any other way (its own icon, Spotlight, a login item) starts it unpatched. The same goes for ChatGPT restarting itself, for example to install an update: quit it and reopen it with the launcher.
 - **Updates are handled automatically, or fall back to unpatched.** After a ChatGPT update, the next launch re-patches the new version. If OpenAI has changed the code enough that the patch no longer matches, you get a notification and ChatGPT opens normally, without the patch.
 - **Needs ChatGPT 26.1029 or later.** Earlier versions used a different bundle format, which the patcher no longer supports. For those, use a version of this repo from before the 26.1029 rewrite.
+- **ChatGPT 26.1209.22210 (38863), macOS** — all five generated chunks passed syntax checks. A signed-out, isolated launch served the core and one Quick Chat host. The Codex selection menu loads on demand and still needs a signed-in end-to-end check. Run `python3 -B -m unittest -v test_more_details_patch` for local regression checks. The build-specific test uses the installed app and simulated chat state without sending messages.
 - **Tested on ChatGPT 26.1029.61003 (24614), 26.1103.41825 (25679), 26.1106.51428 (26605) and 26.1117.41037 (29803)** on macOS.
 
 ## macOS troubleshooting
@@ -110,7 +111,7 @@ Check `~/Library/Application Support/codex-more-details/launcher.log`. It record
 
 | File | Purpose |
 | --- | --- |
-| `more_details_patch.py` | Generates the patched bundles from your `app.asar` (`--emit DIR`) |
+| `more_details_patch.py` | Generates the patched bundles from your local webview assets (`--emit DIR`) |
 | `inject.mjs` | Launches ChatGPT over a DevTools pipe and serves the patched bundles |
 | `spawn_disclaim.c` | Helper that makes ChatGPT the responsible process for privacy permissions |
 | `launch.sh.in` | Template for the launcher script; `install.sh` fills in the paths |
