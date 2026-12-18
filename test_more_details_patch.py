@@ -2,7 +2,7 @@
 文件名: test_more_details_patch.py
 描述: 离线验证新旧版本的补丁兼容性，使用模拟会话检查消息提交和状态清理。
 创建日期: 2026年12月13日 02:07:45
-最后更新日期: 2026年12月13日 02:20:23
+最后更新日期: 2026年12月18日 18:36:45
 """
 
 import os
@@ -29,10 +29,46 @@ class CompatibilityTests(unittest.TestCase):
         self.assertEqual(re.fullmatch(patch.DRAFT_RE, draft)["draft"], "w")
         self.assertIsNone(re.search(patch.DRAFT_RE, draft.replace("t(w,e)", "t(p,e)")))
 
-    def test_1209_installed_app(self):
+    def test_inline_session_uses_prepared_id(self):
+        source = (
+            "(function(e,{projectId:t,projectName:n,preservePreviousSession:r,"
+            "pageOwnerKey:i,previewSession:a}){var o;let d=context(e),c=ids.newId();"
+            "ui.reset(e,0);let m=e.get(active);r||m?.conversationId===c||drop(e,m),"
+            "start(e,{contextSourceThread:d,conversationId:c,hasConversation:!1,"
+            "title:null}),e.set(other,null)})(e,{})"
+        )
+        opener, generator = patch.session_opener(source, "active")
+        self.assertEqual(generator, "ids.newId")
+        subprocess.run(
+            [patch.node_binary()],
+            input="const open="
+            + opener
+            + r""";
+const assert=require('node:assert/strict');
+const active='active',other='other',ui={reset(){}};
+let dropped=0;
+const drop=()=>dropped++,start=(e,s)=>e.set(active,s);
+const state={active:{conversationId:'prior'},other:{}};
+const store={get:k=>state[k],set:(k,v)=>state[k]=v};
+open(store,{conversationId:'prepared'});
+assert.equal(state.active.conversationId,'prepared');
+assert.equal(state.active.contextSourceThread,null);
+assert.equal(state.other,null);
+open(store,{conversationId:'prepared'});
+assert.equal(dropped,1);
+""",
+            text=True,
+            check=True,
+            timeout=15,
+        )
+
+    def test_installed_app(self):
         app = os.environ.get("CHATGPT_APP", patch.APP)
-        if not os.path.isdir(app) or patch.app_version(app)[0] != "26.1209.22210":
-            self.skipTest("requires local 26.1209.22210 resources")
+        if not os.path.isdir(app) or patch.app_version(app)[0] not in (
+            "26.1209.22210",
+            "26.1215.22330",
+        ):
+            self.skipTest("requires local 26.1209.22210 or 26.1215.22330 resources")
         chunks = patch.patched_bundles(app)
         self.assertEqual(len(chunks), 5)
         self.assertEqual(

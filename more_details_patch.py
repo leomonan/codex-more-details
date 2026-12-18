@@ -33,6 +33,7 @@ the code signature, so an edited bundle aborts at launch.
 Usage:
   python3 more_details_patch.py --emit DIR [--app /Applications/ChatGPT.app]
 """
+
 import argparse
 import collections
 import json
@@ -379,6 +380,8 @@ def req(mid, name):
 
 # ------------------------------------------------------------------ patterns
 
+# rspack emits direct member calls as well as (0,module.export)(...) in 26.1215.
+CALL = rf"(?:\(0,{M}\)|{M})"
 QC = r'\{name:"chatgpt\.quick-chat"\}'
 
 # The toggle's header. The call that shows the panel, show(e,r.hasConversation), is looked up in its body.
@@ -405,15 +408,15 @@ SUBMIT_RE = (
 SUBMIT_1209_RE = (
     rf"let (?P<settings>{I})=e\.get\((?P<model>{M}),(?P<cid>{I})\),[^;]+;"
     rf"e\.set\((?P<submitting>{M}),(?P=cid),!0\);try\{{let\{{messageMetadata:.{{1,1200}}?"
-    rf"\(0,(?P<build>{M})\)\(\{{messageId:{I},messageMetadata:{I},oneTurnDeveloperInstructions:{I},"
-    rf"prompt:{I},systemHints:{I}\}}\),.{{1,300}}?=await \(0,(?P<send>{I}\.submitChatGPTCompletion)\)"
+    rf"(?:\(0,)?(?P<build>{M})\)?\(\{{messageId:{I},messageMetadata:{I},oneTurnDeveloperInstructions:{I},"
+    rf"prompt:{I},systemHints:{I}(?:,targetedReply:{I})?\}}\),.{{1,300}}?=await (?:\(0,)?(?P<send>{I}\.submitChatGPTCompletion)\)?"
     rf"\(e,\{{\.\.\.{I},allowUnsentRetry:{I},conversationId:(?P=cid),[^;]{{1,200}}?model:(?P=settings)\.slug,"
 )
 
 # The writable atom now holds the whole draft. Its .prompt selector is read-only.
 DRAFT_RE = (
     rf"(?P<empty>{I})=\{{attachments:\[\],commentAttachments:\[\],prompt:null,selectedTextAttachments:\[\]\}},"
-    rf"(?P<draft>{I})=\(0,{M}\)\(e=>(?P=empty)\),{I}=\(0,{M}\)\({M},"
+    rf"(?P<draft>{I})={CALL}\(e=>(?P=empty)\),{I}={CALL}\({M},"
     rf"\(e,\{{get:t\}}\)=>t\((?P=draft),e\)\.prompt\)"
 )
 
@@ -423,49 +426,76 @@ DRAFT_RE = (
 # is safe to copy into the port.
 LITERAL = rf"{I}:(?:!0|!1|null|void 0|-?\d+)"
 PENDING_RE = (
-    rf"(?P<prompt>{I})=\(0,(?P<f>{M})\)\((?P<s>{M}),e=>null\),(?:{I}=\(0,{M}\)\((?P=s),\(e,\{{get:t\}}\)=>[^;]*?\),)?"
+    rf"(?P<prompt>{I})=\(0,(?P<f>{M})\)\((?P<s>{M}),e=>null\),(?:{I}={CALL}\((?P=s),\(e,\{{get:t\}}\)=>[^;]*?\),)?"
     rf"(?P<options>{I})=\(0,(?P=f)\)\((?P=s),e=>\((?P<default>\{{(?:{LITERAL}(?:,{LITERAL})*)?\}})\)\),"
     rf"{I}=\(0,(?P=f)\)\((?P=s),e=>\[\]\),"
     rf"{I}=\(0,(?P=f)\)\((?P=s),e=>\[\]\),{I}=\(0,(?P=f)\)\((?P=s),e=>\[\]\)"
 )
 
 SERVER_ID_RE = (
-    rf"(?<![\w$.])({I})=\(0,{M}\)\({M},\(e,\{{get:t\}}\)=>null==e\?null:\(0,{M}\)\(e\)\?t\({M},e\):"
-    rf"\(0,{M}\)\(e\)\)"
+    rf"(?<![\w$.])({I})={CALL}\({M},\(e,\{{get:t\}}\)=>null==e\?null:{CALL}\(e\)\?t\({M},e\):"
+    rf"{CALL}\(e\)\)"
 )
 
 STREAMING_RE = (
-    rf"(?<![\w$.])({I})=\(0,{M}\)\({M},\(e,\{{get:t\}}\)=>\{{let n=\(0,{M}\)\(t,e\);if\(null==n\|\|!{I}\("
+    rf"(?<![\w$.])({I})={CALL}\({M},\(e,\{{get:t\}}\)=>\{{let n={CALL}\(t,e\);if\(null==n\|\|!{I}\("
     rf"t\({I},e\)\)\)return!1;let r=t\({M},n\);return null==r\|\|t\({M},n\)!==r\}}\)"
 )
 
 # Calls of the message text extractor. Since 26.1103 it is an anonymous function in its module's export map, so
 # it is found through its callers.
-PLAIN_TEXT_RE = rf"\(0,({M})\)\({I},\{{includeCollapsedContent:!0\}}\)"
+PLAIN_TEXT_RE = rf"(?:\(0,)?({M})\)?\({I},\{{includeCollapsedContent:!0\}}\)"
 
 # The Quick Chat host component, up to and including its useLayoutEffect call. 26.1103 added a paneBody prop.
 HOST_RE = (
-    rf"\{{(?:{I}:{I},)*surfaceOwner:(?P<owner>{I})(?:,{I}:{I})*\}}=(?P<props>{I}),(?P<store>{I})=\(0,{M}\)\({M}\);"
+    rf"\{{(?:{I}:{I},)*surfaceOwner:(?P<owner>{I})(?:,{I}:{I})*\}}=(?P<props>{I}),(?P<store>{I})={CALL}\({M}\);"
     rf"(?P<t>{I})\[0\]===Symbol\.for\(\"react\.memo_cache_sentinel\"\)\?\((?P<k>{I})={QC},(?P=t)\[0\]=(?P=k)\):"
-    rf"(?P=k)=(?P=t)\[0\];let (?P<a>{I})=\(0,{M}\)\((?P<bo>{M}),(?P=k)\)\.isCapable,(?P<o>{I})=\(0,{M}\)\("
+    rf"(?P=k)=(?P=t)\[0\];let (?P<a>{I})={CALL}\((?P<bo>{M}),(?P=k)\)\.isCapable,(?P<o>{I})={CALL}\("
     rf"(?P<disabled>{M})\),(?P<s>{I})=(?P=a)&&!(?P=o);return\((?P=t)\[1\]!==(?P=s)\|\|(?P=t)\[2\]!==(?P=store)\?"
-    rf"\((?P<c>{I})=\(\)=>\{{(?P=s)\|\|\(0,{M}\)\((?P=store)\)\}},(?P<l>{I})=\[(?P=s),(?P=store)\],"
+    rf"\((?P<c>{I})=\(\)=>\{{(?P=s)\|\|{CALL}\((?P=store)\)\}},(?P<l>{I})=\[(?P=s),(?P=store)\],"
     rf"(?P=t)\[1\]=(?P=s),(?P=t)\[2\]=(?P=store),(?P=t)\[3\]=(?P=c),(?P=t)\[4\]=(?P=l)\):\((?P=c)=(?P=t)\[3\],"
     rf"(?P=l)=(?P=t)\[4\]\),\(0,(?P<react>{I})\.useLayoutEffect\)\((?P=c),(?P=l)\),"
 )
 
 # The shared selection menu calls useIntl() right after defaulting its terminology prop.
-USE_INTL_RE = rf"{I}=void 0===({I})\?\"task\":\1,{I}=\(0,({M})\)\(\),\[{I},{I}\]=\(0,{I}\.useState\)"
+USE_INTL_RE = rf"{I}=void 0===({I})\?\"task\":\1,{I}=(?:\(0,)?({M})\)?\(\),\[{I},{I}\]=\(0,{I}\.useState\)"
 
 # The Codex thread selection overlay; rspack hoists the component's temporaries into the leading `let`.
 OUTER_RE = (
     rf"function {I}\((?P<props>{I})\)\{{let (?:{I},)*(?P<t>{I})=\(0,(?P<cache>{I})\.c\)\((?P<size>\d+)\),"
     rf"\{{actions:{I},canOpenSideChat:{I},scopeToThread:{I},targetSelector:(?P<sel>{I})\}}=(?P=props),"
-    rf"(?P<store>{I})=\(0,{M}\)\({M}\),"
+    rf"(?P<store>{I})={CALL}\({M}\),"
 )
 
 
 # ------------------------------------------------------- Quick Chat state
+
+
+def session_opener(src, session):
+    if re.search(OPENER_RE, src):
+        opener = one(OPENER_RE, src, "quick chat session opener")
+        return opener["fn"], opener["newid"]
+
+    # 26.1215 allocates the id inside the opener. Reuse its session setup
+    # with the prepared id and no implicit active-thread context.
+    op = one(
+        rf"\(function\(e,\{{projectId:{I},projectName:{I},preservePreviousSession:{I},"
+        rf"pageOwnerKey:{I},previewSession:{I}\}}\)\{{[^;]+;[^;]+,(?P<id>{I})=(?P<new>{M})\(\);"
+        rf"(?P<reset>{M}\(e,0\));let (?P<prev>{I})=e\.get\({re.escape(session)}\);"
+        rf"{I}\|\|(?P=prev)\?\.conversationId===(?P=id)\|\|(?P<drop>{I})\(e,(?P=prev)\),"
+        rf"(?P<start>{I})\(e,\{{contextSourceThread:{I},conversationId:(?P=id),hasConversation:!1,"
+        rf"[^}}]+\}}\),e\.set\((?P<other>{I}),null\)\}}\)\(e,",
+        src,
+        "inline Quick Chat opener",
+    )
+    new_id = op["new"]
+    open_session = (
+        f"function(e,{{conversationId:__id}}){{{op['reset']};let __prev=e.get({session});"
+        f"__prev?.conversationId===__id||{op['drop']}(e,__prev),"
+        f"{op['start']}(e,{{contextSourceThread:null,conversationId:__id,hasConversation:!1,"
+        f"projectId:null,projectName:null,title:null}}),e.set({op['other']},null)}}"
+    )
+    return open_session, new_id
 
 
 def patch_core(b):
@@ -484,7 +514,7 @@ def patch_core(b):
         src,
         "quick chat visibility atom",
     ).group(2)
-    opener = one(OPENER_RE, src, "quick chat session opener")
+    open_session, new_id = session_opener(src, session)
     mark = one(
         rf"function ({I})\(e,t,n=\{{\}}\)\{{if\(!e\.get\({re.escape(bo)},{QC}\)\.isCapable\)return;let r=e\.get\("
         rf"{re.escape(session)}\);r\?\.conversationId!==t\|\|r\.hasConversation\|\|",
@@ -492,7 +522,7 @@ def patch_core(b):
         "quick chat conversation-started",
     ).group(1)
     close = one(
-        rf"function ({I})\(e,t=\{{\}}\)\{{\(0,{M}\)\(e,0\);let n=e\.get\({re.escape(visible)}\),r=e\.get\("
+        rf"function ({I})\(e,t=\{{\}}\)\{{{CALL}\(e,0\);let n=e\.get\({re.escape(visible)}\),r=e\.get\("
         rf"{re.escape(session)}\)",
         src,
         "quick chat close",
@@ -519,8 +549,8 @@ def patch_core(b):
         "SHOW": show,
         "VISIBLE": visible,
         "CLOSE": close,
-        "OPENSESSION": opener["fn"],
-        "NEWID": opener["newid"],
+        "OPENSESSION": open_session,
+        "NEWID": new_id,
         "MARKSTARTED": mark,
         "CODEXCONTEXT": context,
         "THREADHOST": thread_host,
@@ -690,7 +720,7 @@ def patch_overlay(b, mod, use_intl):
         raise PatchError(f"React namespace: expected 1 name, found {sorted(reacts)}")
     react = reacts.pop()
     thread_id = one(
-        rf"{T}\[2\]!=={S}\?\((?P<d>{I})=\(0,(?P<id>{M})\)\({S}\),{T}\[2\]={S},{T}\[3\]=(?P=d)\):(?P=d)={T}\[3\]",
+        rf"{T}\[2\]!=={S}\?\((?P<d>{I})=(?:\(0,)?(?P<id>{M})\)?\({S}\),{T}\[2\]={S},{T}\[3\]=(?P=d)\):(?P=d)={T}\[3\]",
         body,
         "thread id",
     )["id"]
@@ -727,7 +757,7 @@ def patch_overlay(b, mod, use_intl):
         rf"function {re.escape(inner)}\((?P<props>{I})\)\{{let (?:{I},)*(?P<t>{I})=\(0,(?P<cache>{I})\.c\)\((?P<size>\d+)\),"
         rf"\{{onAddResponseTextAnnotation:(?P<n>{I}),onOpenSideChat:(?P<r>{I}),"
         rf"(?:readAloudConversationId:(?P<read>{I}),)?targetContainerRefs:{I},targetSelector:{I}\}}"
-        rf"=(?P=props),(?P<o>{I})=\(0,{M}\)\(\);return null==(?P=n)&&null==(?P=r)"
+        rf"=(?P=props),(?P<o>{I})={CALL}\(\);return null==(?P=n)&&null==(?P=r)"
         rf"(?:&&null==(?P=read))?\?null:\((?P=t)\[0\]!==(?P=n)\|\|"
         rf"(?P=t)\[1\]!==(?P=r)\|\|(?:(?P=t)\[2\]!==(?P=read)\|\|)?"
         rf"(?P=t)\[(?P<last>[23])\]!==(?P=o)\?\((?P<s>{I})=",
@@ -742,7 +772,7 @@ def patch_overlay(b, mod, use_intl):
     e_end = len(src) - 1 if e_end < 0 else e_end
     body = src[e.start() : e_end]
     target = one(
-        rf"\{{portalTarget:{I},rect:{I},selectedText:{I},selectionRange:{I},target:({I})\}}={I}",
+        rf"\{{(?:portalTarget:{I},)?rect:{I},selectedText:{I},selectionRange:{I},target:({I})\}}={I}",
         body,
         "selection target",
     ).group(1)
