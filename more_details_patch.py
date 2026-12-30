@@ -406,9 +406,11 @@ SUBMIT_RE = (
 # generates an id when messageId is omitted and maps extraDeveloperInstructions
 # into context messages independently of oneTurnDeveloperInstructions.
 SUBMIT_1209_RE = (
-    rf"let (?P<settings>{I})=e\.get\((?P<model>{M}),(?P<cid>{I})\),[^;]+;"
+    # 26.1218 resolves the model through a function that can reject the selection.
+    rf"let (?P<settings>{I})=(?:(?P<resolver>{M})\(e\.get|e\.get\((?P<model>{M})),(?P<cid>{I})\)"
+    rf"(?(resolver);if\(null==(?P=settings)\)return!1;let |,)[^;]+;"
     rf"e\.set\((?P<submitting>{M}),(?P=cid),!0\);try\{{let\{{messageMetadata:.{{1,1200}}?"
-    rf"(?:\(0,)?(?P<build>{M})\)?\(\{{messageId:{I},messageMetadata:{I},oneTurnDeveloperInstructions:{I},"
+    rf"(?:\(0,)?(?P<build>{M})\)?\(\{{messageId:{I},messageMetadata:{I},(?:extraDeveloperInstructions:{I},)?oneTurnDeveloperInstructions:{I},"
     rf"prompt:{I},systemHints:{I}(?:,targetedReply:{I})?\}}\),.{{1,300}}?=await (?:\(0,)?(?P<send>{I}\.submitChatGPTCompletion)\)?"
     rf"\(e,\{{\.\.\.{I},allowUnsentRetry:{I},conversationId:(?P=cid),[^;]{{1,200}}?model:(?P=settings)\.slug,"
 )
@@ -457,8 +459,14 @@ HOST_RE = (
     rf"(?P=l)=(?P=t)\[4\]\),\(0,(?P<react>{I})\.useLayoutEffect\)\((?P=c),(?P=l)\),"
 )
 
-# The shared selection menu calls useIntl() right after defaulting its terminology prop.
-USE_INTL_RE = rf"{I}=void 0===({I})\?\"task\":\1,{I}=(?:\(0,)?({M})\)?\(\),\[{I},{I}\]=\(0,{I}\.useState\)"
+# The menu reads the locale immediately after unpacking the selection props.
+# Earlier builds default a terminology prop before calling the same hook.
+USE_INTL_RE = (
+    rf"onMoreDetails:{I},onOpenSideChat:{I},readReplyAction:{I},resume:{I},"
+    rf"selectedText:{I},selectionRange:{I}\}}={I},{I}=(?P<intl>{M})\(\);"
+    rf"{I}\[0\]!=={I}\?.{{1,150}}?\{{mode:{I},instruction:{I}\}}="
+    rf"|{I}=void 0===(?P<term>{I})\?\"task\":(?P=term),{I}=(?:\(0,)?(?P<legacy_intl>{M})\)?\(\),\[{I},{I}\]=\(0,{I}\.useState\)"
+)
 
 # The Codex thread selection overlay; rspack hoists the component's temporaries into the leading `let`.
 OUTER_RE = (
@@ -509,7 +517,7 @@ def patch_core(b):
         rf"({I})\(e,r\.hasConversation\)", body, "quick chat toggle's show call"
     ).group(1)
     visible = one(
-        rf"function {re.escape(show)}\(e,t\)\{{let n=!e\.get\(({I})\);e\.set\(\1,!0\),e\.set\({I},n&&!t\?"
+        rf"function {re.escape(show)}\(e,t\)\{{(?:\"use owl ic1:\d+\";)?let n=!e\.get\(({I})\);e\.set\(\1,!0\),e\.set\({I},n&&!t\?"
         rf"\"welcome\":\"recent\"\),e\.set\(({I}),!0\)\}}",
         src,
         "quick chat visibility atom",
@@ -562,8 +570,9 @@ def patch_core(b):
         "ChatGPT submit helper",
         "oneTurnDeveloperInstructions:",
     )
+    resolver = m.groupdict().get("resolver")
+    table["MODELSETTINGS"] = req(*ref(b, mod, resolver or m["model"]))
     for key, group in (
-        ("MODELSETTINGS", "model"),
         ("SUBMITTING", "submitting"),
         ("BUILDMESSAGES", "build"),
         ("SEND", "send"),
@@ -636,7 +645,7 @@ function __qcN(){return __qcT??=TABLE}
 function __qcCan(e){try{return e.get(BO,__qcCapKey).isCapable&&!e.get(DISABLED)}catch{return!1}}
 function __qcTrunc(e,t){let L=4e4,R=`\n\n… Codex conversation truncated …\n\n`,Z=`\n\n… selected text shown above …\n\n`;if(e.length<=L)return e;let n=e.indexOf(t);if(n===-1){let r=L-R.length,i=Math.floor(r/2),a=r-i;return`${e.slice(0,i)}${R}${e.slice(-a)}`}let r=n+t.length;return`${e.slice(Math.max(0,n-19983),n)}${Z}${e.slice(r,r+19984)}`}
 function __qcBusy(e,t){return e(SUBMITTING,t)||e(SERVERID,t)==null&&e(STREAMING,t)}
-async function __qcPrep(e,t,n){let r=t.selectedText.trim();if(r.length===0)return null;let i=__qcTrunc(t.selectedMessageText.trim()||r,r),o=[...await CODEXCONTEXT(e,{threadId:t.sourceConversationId,hostId:e.get(THREADHOST,t.sourceConversationId)}),`The user is referring to this in particular:\n${r}\n\n---\n\nThe selection appears in the following source message. Prioritize this source message over the broader conversation context:\n\n${i}`],a=e.get(MODELSETTINGS,n);return{model:a.slug,thinkingEffort:a.thinkingEffort,userCompletionMessages:BUILDMESSAGES({extraDeveloperInstructions:o,messageMetadata:{is_visually_hidden_from_conversation:!0,targeted_reply:r,targeted_reply_label:t.targetedReplyLabel},prompt:t.prompt})}}
+async function __qcPrep(e,t,n){let r=t.selectedText.trim();if(r.length===0)return null;let i=__qcTrunc(t.selectedMessageText.trim()||r,r),o=[...await CODEXCONTEXT(e,{threadId:t.sourceConversationId,hostId:e.get(THREADHOST,t.sourceConversationId)}),`The user is referring to this in particular:\n${r}\n\n---\n\nThe selection appears in the following source message. Prioritize this source message over the broader conversation context:\n\n${i}`],a=READ_MODEL;if(null==a)return null;return{model:a.slug,thinkingEffort:a.thinkingEffort,userCompletionMessages:BUILDMESSAGES({extraDeveloperInstructions:o,messageMetadata:{is_visually_hidden_from_conversation:!0,targeted_reply:r,targeted_reply_label:t.targetedReplyLabel},prompt:t.prompt})}}
 async function __qcStart(e,t){if(!e.get(BO,{name:`chatgpt.quick-chat`}).isCapable)return;let n=e.get(SESSION),i=n?.selectedTextSourceConversationId===t.sourceConversationId?n.conversationId:__qcPend.find(e=>e.sourceConversationId===t.sourceConversationId)?.conversationId??NEWID(),a={conversationId:i,sourceConversationId:t.sourceConversationId};__qcPend=[...__qcPend,a];let o;try{o=await __qcPrep(e,t,i)}finally{__qcPend=__qcPend.filter(e=>e!==a)}if(o==null)return;for(;__qcBusy(e.get,i);)await e.when(({get:e})=>!__qcBusy(e,i));if(!e.get(BO,{name:`chatgpt.quick-chat`}).isCapable)return;let s=e.get(SESSION);PREPARE_DRAFT e.set(SUBMITTING,i,!0);try{SET_PENDING,s?.conversationId===i?e.set(SESSION,{...s,selectedTextSourceConversationId:t.sourceConversationId}):(OPENSESSION(e,{conversationId:i}),e.set(SESSION,{...e.get(SESSION),selectedTextSourceConversationId:t.sourceConversationId})),SHOW(e,!0),MARKSTARTED(e,i);await SEND(e,{conversationId:i,model:o.model,prompt:t.prompt,thinkingEffort:o.thinkingEffort,userCompletionMessages:o.userCompletionMessages})}finally{CLEAR_PENDING,e.set(SUBMITTING,i,!1)}}
 var __qcKeyScopes=[];
 function __qcBindKeys(e,n,s){if(n!=null||!s)return;__qcKeyScopes.push(e);window.__qcKeysBound||(window.__qcKeysBound=!0,window.addEventListener(`keydown`,__qcOnKey,!0));return()=>{let t=__qcKeyScopes.lastIndexOf(e);t>=0&&__qcKeyScopes.splice(t,1)}}
@@ -645,6 +654,8 @@ function __qcMDRun(e,{selectedText:s,target:l,sourceConversationId:c,intl:I}){if
 """
     # Everything the port calls goes through one table built at module scope, so the port's own locals can't
     # shadow a module name (single letters like `a` are both).
+    read_model = "MODELSETTINGS(e.get,n)" if resolver else "e.get(MODELSETTINGS,n)"
+    js = js.replace("READ_MODEL", read_model)
     js = js.replace("PREPARE_DRAFT", prepare)
     js = js.replace("SET_PENDING", pending).replace("CLEAR_PENDING", clear)
     js = re.sub(
@@ -681,11 +692,11 @@ function __qcMDRun(e,{selectedText:s,target:l,sourceConversationId:c,intl:I}){if
 
 def patch_overlays(b, core):
     intl = {
-        ref(b, mod, m.group(2))
+        ref(b, mod, m["intl"] or m["legacy_intl"])
         for mod, m in b.find(
             USE_INTL_RE,
             "useIntl in selection menu",
-            "conversationTerminology:",
+            "selectedTextOverlay.moreDetails",
             count=None,
         )
     }
